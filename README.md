@@ -53,7 +53,6 @@ go build -o bitc .
 ```json
 {
   "version": "2.0.0",
->>>>>>> 79b96ca794f7fe2b26d8730186f92c6808cd8be1
   "tasks": [
     {
       "label": "BIT-C: Check Active File",
