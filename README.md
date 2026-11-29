@@ -52,7 +52,8 @@ go build -o bitc .
 [Snippets, semantic analyzer, and language highlighting](extra/vscode/) for Visual Studio Code. Simply copy the "bitc-lang-1.0.0" folder into the VS Code "extensions" directory. In the project root, create or extend the `.vscode/tasks.json` file to integrate a semantic analyzer. For example:
 ```json
 {
-  "version": "1.0.0",
+  "version": "2.0.0",
+>>>>>>> 79b96ca794f7fe2b26d8730186f92c6808cd8be1
   "tasks": [
     {
       "label": "BIT-C: Check Active File",
