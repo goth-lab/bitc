@@ -1,0 +1,24 @@
+{
+  "name": "bitc-lang",
+  "displayName": "BIT-C Language",
+  "publisher": "local",
+  "version": "1.0.0",
+  "engines": { "vscode": "^1.60.0" },
+  "contributes": {
+    "languages": [{
+      "id": "bitc",
+      "aliases": ["BIT-C", "bitc"],
+      "extensions": [".bc"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "bitc",
+      "scopeName": "source.bitc",
+      "path": "./syntaxes/bitc.tmLanguage.json"
+    }],
+    "snippets": [{
+      "language": "bitc",
+      "path": "./snippets/bitc.code-snippets"
+    }]
+  }
+}

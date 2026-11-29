@@ -1,0 +1,43 @@
+{
+  "Function with Doxygen": {
+    "prefix": "fn",
+    "body": [
+      "/// @brief ${1:Description}",
+      "/// @param ${2:arg} ${3:Parameter description}",
+      "/// @return ${4:Return value}",
+      "fn ${5:name}(${2:arg}: ${6:int}) -> ${7:int} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Declare a BIT-C function with Doxygen documentation"
+  },
+  "Struct Definition": {
+    "prefix": "struct",
+    "body": [
+      "/// @brief ${1:Structure description}",
+      "struct ${2:Name} {",
+      "\t${3:field}: ${4:int};",
+      "}"
+    ],
+    "description": "Declare a BIT-C struct"
+  },
+  "Unit Test Block": {
+    "prefix": "test",
+    "body": [
+      "test \"${1:test description}\" {",
+      "\t$0",
+      "\tassert_eq(${2:actual}, ${3:expected}, 1);",
+      "}"
+    ],
+    "description": "Create a BIT-C unit test block"
+  },
+  "Range For Loop": {
+    "prefix": "for",
+    "body": [
+      "for ${1:i} in ${2:0}..${3:len} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Bounded range loop"
+  }
+}
