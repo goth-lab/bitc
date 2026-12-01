@@ -4,6 +4,10 @@
 
 **BIT-C** is a lightweight compiled programming language (transpiling to SIMD-aligned C99/C11 with OpenMP) designed as a fast, energy-efficient alternative to heavy AI frameworks, GPU compute, and floating-point arithmetic (`float`).
 
+## Project Mission
+
+The primary mission of the project is to engage the community in developing an AI language based on new principles, as well as creating specific implementations of this language for practical tasks. The author draws upon the experience gained from developing BIT-C to inform the foundational concepts for a new generation of operating systems.
+
 ## Core Principles
 
 * **100% Integer & Bitwise (No Float, No GPU):** All math relies strictly on integer types (`int`, `i32`, `i16`, `i8`, `u8`), `Q16.16` fixed-point arithmetic, and arbitrary-width bit-vectors `bvec<N>` (`bvec<4>` up to `bvec<2048>+`).
