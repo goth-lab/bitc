@@ -9,6 +9,7 @@ package main
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -38,8 +39,8 @@ func GenerateCCode(ctx *SemaContext) string {
 	return g.sb.String()
 }
 
-// collectWideVectors scans all expression types and struct fields to register every
-// bvec<N> width exceeding 64 bits so corresponding bvecN_t typedefs can be emitted.
+// collectWideVectors scans all expression types, struct fields, and function signatures
+// to register every bvec<N> width exceeding 64 bits so corresponding bvecN_t typedefs can be emitted.
 func (g *CodeGenerator) collectWideVectors() {
 	for _, t := range g.ctx.ExprTypes {
 		if w := getBitWidth(t); w > 64 {
@@ -53,6 +54,43 @@ func (g *CodeGenerator) collectWideVectors() {
 			}
 		}
 	}
+	for _, fn := range g.ctx.MonoFuncs {
+		if w := getBitWidth(fn.ReturnType); w > 64 {
+			g.wideSizes[w] = true
+		}
+		if fn.Receiver != nil {
+			if w := getBitWidth(fn.Receiver.Type); w > 64 {
+				g.wideSizes[w] = true
+			}
+		}
+		for _, p := range fn.Params {
+			if w := getBitWidth(p.Type); w > 64 {
+				g.wideSizes[w] = true
+			}
+		}
+	}
+}
+
+func bvecWords(w int) int {
+	return (w + 63) / 64
+}
+
+func bvecSmallMask(w int) uint64 {
+	if w <= 0 {
+		return 0
+	}
+	if w >= 64 {
+		return 0xFFFFFFFFFFFFFFFF
+	}
+	return (uint64(1) << uint(w)) - 1
+}
+
+func bvecTopMask(w int) uint64 {
+	rem := w % 64
+	if rem == 0 {
+		return 0xFFFFFFFFFFFFFFFF
+	}
+	return (uint64(1) << uint(rem)) - 1
 }
 
 // MARK: - C Runtime Header and Wide Vector Typedefs
@@ -110,30 +148,57 @@ static inline void print_bench(int64_t id, int64_t iters, int64_t elapsed_ns) {
 		(long long)mops_whole, (long long)mops_frac);
 }
 `)
-	// Emit deterministic sorted typedefs for all wide bvec<N> widths.
+	// Emit deterministic sorted typedefs and vector helpers for all wide bvec<N> widths.
 	var widths []int
 	for w := range g.wideSizes {
 		widths = append(widths, w)
 	}
 	sort.Ints(widths)
 	for _, w := range widths {
-		words := w / 64
+		words := bvecWords(w)
+		topMask := bvecTopMask(w)
 		fmt.Fprintf(&g.sb, "typedef struct __attribute__((aligned(32))) { uint64_t w[%d]; } bvec%d_t;\n", words, w)
+		fmt.Fprintf(&g.sb, "static inline bvec%d_t bvec%d_from_u64(uint64_t v) { bvec%d_t r = {0}; r.w[0] = v; return r; }\n", w, w, w)
+		fmt.Fprintf(&g.sb, "static inline int64_t bvec%d_eq(bvec%d_t a, bvec%d_t b) { for (int i = 0; i < %d; i++) { if (a.w[i] != b.w[i]) return 0; } return 1; }\n", w, w, w, words)
+		fmt.Fprintf(&g.sb, "static inline bvec%d_t bvec%d_shl(bvec%d_t a, int64_t s) {\n", w, w, w)
+		fmt.Fprintf(&g.sb, "    bvec%d_t r = {0};\n    if (s < 0 || s >= %d) return r;\n", w, w)
+		fmt.Fprintf(&g.sb, "    int ws = (int)(s >> 6), bs = (int)(s & 63);\n")
+		fmt.Fprintf(&g.sb, "    for (int i = %d - 1; i >= ws; i--) {\n", words)
+		fmt.Fprintf(&g.sb, "        uint64_t v = a.w[i - ws] << bs;\n")
+		fmt.Fprintf(&g.sb, "        if (bs != 0 && i - ws - 1 >= 0) v |= a.w[i - ws - 1] >> (64 - bs);\n")
+		fmt.Fprintf(&g.sb, "        r.w[i] = v;\n    }\n")
+		if w%64 != 0 {
+			fmt.Fprintf(&g.sb, "    r.w[%d] &= 0x%XULL;\n", words-1, topMask)
+		}
+		fmt.Fprintf(&g.sb, "    return r;\n}\n")
+		fmt.Fprintf(&g.sb, "static inline bvec%d_t bvec%d_shr(bvec%d_t a, int64_t s) {\n", w, w, w)
+		fmt.Fprintf(&g.sb, "    bvec%d_t r = {0};\n    if (s < 0 || s >= %d) return r;\n", w, w)
+		fmt.Fprintf(&g.sb, "    int ws = (int)(s >> 6), bs = (int)(s & 63);\n")
+		fmt.Fprintf(&g.sb, "    for (int i = 0; i < %d - ws; i++) {\n", words)
+		fmt.Fprintf(&g.sb, "        uint64_t v = a.w[i + ws] >> bs;\n")
+		fmt.Fprintf(&g.sb, "        if (bs != 0 && i + ws + 1 < %d) v |= a.w[i + ws + 1] << (64 - bs);\n", words)
+		fmt.Fprintf(&g.sb, "        r.w[i] = v;\n    }\n    return r;\n}\n")
 	}
 	g.sb.WriteString("\n")
 }
 
 // MARK: - Structs and Function Declarations
 
-// emitStructs emits C typedef structs in dependency order (children before parents).
+// emitStructs emits C forward declarations and struct definitions in dependency order.
 func (g *CodeGenerator) emitStructs() {
 	for _, name := range g.ctx.MonoStructOrder {
+		fmt.Fprintf(&g.sb, "typedef struct %s %s;\n", name, name)
+	}
+	if len(g.ctx.MonoStructOrder) > 0 {
+		g.sb.WriteString("\n")
+	}
+	for _, name := range g.ctx.MonoStructOrder {
 		st := g.ctx.MonoStructs[name]
-		g.sb.WriteString("typedef struct {\n")
+		fmt.Fprintf(&g.sb, "struct %s {\n", st.Name)
 		for _, f := range st.Fields {
 			fmt.Fprintf(&g.sb, "    %s;\n", g.formatVarDecl(f.Name, f.Type))
 		}
-		fmt.Fprintf(&g.sb, "} %s;\n\n", st.Name)
+		g.sb.WriteString("};\n\n")
 	}
 }
 
@@ -191,6 +256,11 @@ func (g *CodeGenerator) emitStmts(stmts []Stmt, indent string) {
 			decl := g.formatVarDecl(st.Name, st.Type)
 			if st.Value != nil {
 				valStr := g.emitExpr(st.Value, indent)
+				if w := getBitWidth(st.Type); w > 64 && !st.Type.IsPointer && st.Type.ArraySize == "" {
+					if vt := g.ctx.ExprTypes[st.Value]; vt.Name != "bvec" {
+						valStr = fmt.Sprintf("bvec%d_from_u64((uint64_t)(%s))", w, valStr)
+					}
+				}
 				fmt.Fprintf(&g.sb, "%s%s = %s;\n", indent, decl, valStr)
 			} else {
 				fmt.Fprintf(&g.sb, "%s%s = {0};\n", indent, decl)
@@ -220,6 +290,13 @@ func (g *CodeGenerator) emitStmts(stmts []Stmt, indent string) {
 			}
 			targetStr := g.emitExpr(st.Target, indent)
 			valStr := g.emitExpr(st.Value, indent)
+			if tType, ok := g.ctx.ExprTypes[st.Target]; ok {
+				if w := getBitWidth(tType); w > 64 && !tType.IsPointer && tType.ArraySize == "" {
+					if vt := g.ctx.ExprTypes[st.Value]; vt.Name != "bvec" {
+						valStr = fmt.Sprintf("bvec%d_from_u64((uint64_t)(%s))", w, valStr)
+					}
+				}
+			}
 			fmt.Fprintf(&g.sb, "%s%s = %s;\n", indent, targetStr, valStr)
 
 		case *ExprStmt:
@@ -258,10 +335,22 @@ func (g *CodeGenerator) emitStmts(stmts []Stmt, indent string) {
 			}
 
 		case *PrintStmt:
-			tmp := g.nextTemp()
-			fmt.Fprintf(&g.sb, "%sint64_t %s = (int64_t)(%s);\n", indent, tmp, g.emitExpr(st.Value, indent))
-			fmt.Fprintf(&g.sb, "%sprintf(\"[BIT-C] 0x%%llX (dec: %%lld)\\n\", (unsigned long long)%s, (long long)%s);\n",
-				indent, tmp, tmp)
+			vType := g.ctx.ExprTypes[st.Value]
+			valStr := g.emitExpr(st.Value, indent)
+			if w := getBitWidth(vType); w > 64 && !vType.IsPointer && vType.ArraySize == "" {
+				tmp := g.nextTemp()
+				words := bvecWords(w)
+				fmt.Fprintf(&g.sb, "%sbvec%d_t %s = %s;\n", indent, w, tmp, valStr)
+				fmt.Fprintf(&g.sb, "%sprintf(\"[BIT-C] 0x\");\n", indent)
+				fmt.Fprintf(&g.sb, "%sfor (int _k = %d - 1; _k >= 0; _k--) { printf(\"%%016llX\", (unsigned long long)%s.w[_k]); }\n",
+					indent, words, tmp)
+				fmt.Fprintf(&g.sb, "%sprintf(\" (bvec<%d>)\\n\");\n", indent, w)
+			} else {
+				tmp := g.nextTemp()
+				fmt.Fprintf(&g.sb, "%sint64_t %s = (int64_t)(%s);\n", indent, tmp, valStr)
+				fmt.Fprintf(&g.sb, "%sprintf(\"[BIT-C] 0x%%llX (dec: %%lld)\\n\", (unsigned long long)%s, (long long)%s);\n",
+					indent, tmp, tmp)
+			}
 		}
 	}
 }
@@ -276,6 +365,14 @@ func (g *CodeGenerator) emitExpr(e Expr, indent string) string {
 		if ex.IsHex {
 			return ex.Value + "ULL"
 		}
+		if ex.IsBin {
+			bits := strings.TrimPrefix(strings.TrimPrefix(ex.Value, "0b"), "0B")
+			u, err := strconv.ParseUint(bits, 2, 64)
+			if err == nil {
+				return fmt.Sprintf("0x%XULL", u)
+			}
+			return "0ULL"
+		}
 		return ex.Value
 
 	case *IdentExpr:
@@ -284,27 +381,60 @@ func (g *CodeGenerator) emitExpr(e Expr, indent string) string {
 	case *UnaryExpr:
 		rType := g.ctx.ExprTypes[ex.Right]
 		rStr := g.emitExpr(ex.Right, indent)
-		if w := getBitWidth(rType); ex.Op == "~" && w > 64 {
-			tmp := g.nextTemp()
-			words := w / 64
-			fmt.Fprintf(&g.sb, "%sbvec%d_t %s;\n", indent, w, tmp)
-			fmt.Fprintf(&g.sb, "%sfor (int _k = 0; _k < %d; _k++) { %s.w[_k] = ~(%s).w[_k]; }\n",
-				indent, words, tmp, rStr)
-			return tmp
+		if ex.Op == "&" && rType.ArraySize != "" {
+			return fmt.Sprintf("(&((%s)[0]))", rStr)
+		}
+		if w := getBitWidth(rType); ex.Op == "~" && w > 0 && !rType.IsPointer && rType.ArraySize == "" {
+			if w > 64 {
+				tmp := g.nextTemp()
+				words := bvecWords(w)
+				fmt.Fprintf(&g.sb, "%sbvec%d_t %s;\n", indent, w, tmp)
+				fmt.Fprintf(&g.sb, "%sfor (int _k = 0; _k < %d; _k++) { %s.w[_k] = ~(%s).w[_k]; }\n",
+					indent, words, tmp, rStr)
+				if w%64 != 0 {
+					fmt.Fprintf(&g.sb, "%s%s.w[%d] &= 0x%XULL;\n", indent, tmp, words-1, bvecTopMask(w))
+				}
+				return tmp
+			}
+			if w < 64 {
+				return fmt.Sprintf("((~((uint64_t)(%s))) & 0x%XULL)", rStr, bvecSmallMask(w))
+			}
+			return fmt.Sprintf("(~((uint64_t)(%s)))", rStr)
 		}
 		return fmt.Sprintf("(%s%s)", ex.Op, rStr)
 
 	case *BinaryExpr:
 		lType := g.ctx.ExprTypes[ex.Left]
+		rType := g.ctx.ExprTypes[ex.Right]
 		lStr := g.emitExpr(ex.Left, indent)
 		rStr := g.emitExpr(ex.Right, indent)
-		if w := getBitWidth(lType); w > 64 && (ex.Op == "^" || ex.Op == "&" || ex.Op == "|") {
-			tmp := g.nextTemp()
-			words := w / 64
-			fmt.Fprintf(&g.sb, "%sbvec%d_t %s;\n", indent, w, tmp)
-			fmt.Fprintf(&g.sb, "%sfor (int _k = 0; _k < %d; _k++) { %s.w[_k] = (%s).w[_k] %s (%s).w[_k]; }\n",
-				indent, words, tmp, lStr, ex.Op, rStr)
-			return tmp
+		if w := getBitWidth(lType); w > 64 && !lType.IsPointer && lType.ArraySize == "" {
+			if ex.Op == "^" || ex.Op == "&" || ex.Op == "|" {
+				tmp := g.nextTemp()
+				words := bvecWords(w)
+				fmt.Fprintf(&g.sb, "%sbvec%d_t %s;\n", indent, w, tmp)
+				fmt.Fprintf(&g.sb, "%sfor (int _k = 0; _k < %d; _k++) { %s.w[_k] = (%s).w[_k] %s (%s).w[_k]; }\n",
+					indent, words, tmp, lStr, ex.Op, rStr)
+				return tmp
+			}
+			if ex.Op == "<<" {
+				return fmt.Sprintf("bvec%d_shl(%s, (int64_t)(%s))", w, lStr, rStr)
+			}
+			if ex.Op == ">>" {
+				return fmt.Sprintf("bvec%d_shr(%s, (int64_t)(%s))", w, lStr, rStr)
+			}
+			if ex.Op == "==" {
+				if rType.Name != "bvec" {
+					rStr = fmt.Sprintf("bvec%d_from_u64((uint64_t)(%s))", w, rStr)
+				}
+				return fmt.Sprintf("bvec%d_eq(%s, %s)", w, lStr, rStr)
+			}
+			if ex.Op == "!=" {
+				if rType.Name != "bvec" {
+					rStr = fmt.Sprintf("bvec%d_from_u64((uint64_t)(%s))", w, rStr)
+				}
+				return fmt.Sprintf("(!bvec%d_eq(%s, %s))", w, lStr, rStr)
+			}
 		}
 		return fmt.Sprintf("(%s %s %s)", lStr, ex.Op, rStr)
 
@@ -351,16 +481,16 @@ func (g *CodeGenerator) emitCallExpr(call *CallExpr, indent string) string {
 		w := getBitWidth(t1)
 		if w > 64 {
 			tmp := g.nextTemp()
-			words := w / 64
+			words := bvecWords(w)
 			fmt.Fprintf(&g.sb, "%sbvec%d_t %s;\n", indent, w, tmp)
 			fmt.Fprintf(&g.sb, "%sfor (int _k = 0; _k < %d; _k++) { %s.w[_k] = ~((%s).w[_k] ^ (%s).w[_k]); }\n",
 				indent, words, tmp, aStr, bStr)
+			if w%64 != 0 {
+				fmt.Fprintf(&g.sb, "%s%s.w[%d] &= 0x%XULL;\n", indent, tmp, words-1, bvecTopMask(w))
+			}
 			return tmp
 		}
-		mask := uint64((1 << w) - 1)
-		if w >= 64 {
-			mask = 0xFFFFFFFFFFFFFFFF
-		}
+		mask := bvecSmallMask(w)
 		return fmt.Sprintf("((~(%s ^ %s)) & 0x%XULL)", aStr, bStr, mask)
 	}
 
@@ -370,11 +500,14 @@ func (g *CodeGenerator) emitCallExpr(call *CallExpr, indent string) string {
 		w := getBitWidth(t1)
 		if w > 64 {
 			tmp := g.nextTemp()
-			words := w / 64
+			words := bvecWords(w)
 			fmt.Fprintf(&g.sb, "%sint %s = 0;\n", indent, tmp)
 			fmt.Fprintf(&g.sb, "%sfor (int _k = 0; _k < %d; _k++) { %s += __builtin_popcountll((%s).w[_k]); }\n",
 				indent, words, tmp, aStr)
 			return tmp
+		}
+		if w < 64 {
+			return fmt.Sprintf("__builtin_popcountll(((uint64_t)(%s)) & 0x%XULL)", aStr, bvecSmallMask(w))
 		}
 		return fmt.Sprintf("__builtin_popcountll((uint64_t)(%s))", aStr)
 	}

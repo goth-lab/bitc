@@ -159,13 +159,19 @@ func compileAndRun(inputFile string, cCode string, isTestMode bool) {
 
 // buildTestHarnessMain synthesizes a C main() entry point that executes every compiled
 // unit test function sequentially and reports pass/fail totals.
-func buildTestHarnessMain(testFuncs []string) string {
+func buildTestHarnessMain(testFuncs []*FnNode) string {
 	var sb strings.Builder
 	sb.WriteString("int main() {\n")
 	fmt.Fprintf(&sb, "    printf(\"[BIT-C TEST] Running %d unit test(s)...\\n\");\n", len(testFuncs))
-	for _, fnName := range testFuncs {
-		fmt.Fprintf(&sb, "    %s();\n", fnName)
-		fmt.Fprintf(&sb, "    printf(\"  [PASS] %s\\n\");\n", fnName)
+	for _, fn := range testFuncs {
+		desc := strings.ReplaceAll(fn.TestDesc, "\\", "\\\\")
+		desc = strings.ReplaceAll(desc, "\"", "\\\"")
+		fmt.Fprintf(&sb, "    %s();\n", fn.Name)
+		if desc != "" {
+			fmt.Fprintf(&sb, "    printf(\"  [PASS] %s\\n\");\n", desc)
+		} else {
+			fmt.Fprintf(&sb, "    printf(\"  [PASS] %s\\n\");\n", fn.Name)
+		}
 	}
 	fmt.Fprintf(&sb, "    printf(\"[BIT-C TEST] All %d test(s) passed!\\n\");\n", len(testFuncs))
 	sb.WriteString("    return 0;\n}\n")
@@ -175,29 +181,9 @@ func buildTestHarnessMain(testFuncs []string) string {
 // checkFile runs fast lexical, syntactic, and semantic checks without invoking Clang,
 // formatting diagnostics in standard file:line:col format for IDE integration.
 func checkFile(inputFile string) {
-	defer func() {
-		if r := recover(); r != nil {
-			msg := fmt.Sprintf("%v", r)
-			line := "1"
-			if strings.HasPrefix(msg, "[Line ") {
-				if end := strings.Index(msg, "] "); end > 6 {
-					line = msg[6:end]
-					msg = msg[end+2:]
-				}
-			}
-			fmt.Printf("%s:%s:1: error: %s\n", inputFile, line, msg)
-			os.Exit(1)
-		}
-	}()
-
-	prog, err := LoadProgramWithImports(inputFile)
-	if err != nil {
-		fmt.Printf("%s:1:1: error: %v\n", inputFile, err)
-		os.Exit(1)
-	}
-	if _, err := AnalyzeProgram(prog, false); err != nil {
-		msg := err.Error()
+	extractLineAndMsg := func(raw string) (string, string) {
 		line := "1"
+		msg := raw
 		if idx := strings.Index(msg, "[Line "); idx != -1 {
 			sub := msg[idx+6:]
 			if end := strings.Index(sub, "] "); end > 0 {
@@ -205,6 +191,25 @@ func checkFile(inputFile string) {
 				msg = sub[end+2:]
 			}
 		}
+		return line, msg
+	}
+
+	defer func() {
+		if r := recover(); r != nil {
+			line, msg := extractLineAndMsg(fmt.Sprintf("%v", r))
+			fmt.Printf("%s:%s:1: error: %s\n", inputFile, line, msg)
+			os.Exit(1)
+		}
+	}()
+
+	prog, err := LoadProgramWithImports(inputFile)
+	if err != nil {
+		line, msg := extractLineAndMsg(err.Error())
+		fmt.Printf("%s:%s:1: error: %s\n", inputFile, line, msg)
+		os.Exit(1)
+	}
+	if _, err := AnalyzeProgram(prog, false); err != nil {
+		line, msg := extractLineAndMsg(err.Error())
 		fmt.Printf("%s:%s:1: error: %s\n", inputFile, line, msg)
 		os.Exit(1)
 	}

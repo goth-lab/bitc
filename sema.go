@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -27,7 +26,7 @@ type SemaContext struct {
 	MonoFuncs       map[string]*FnNode     // Specialized functions and methods
 	ExprTypes       map[Expr]TypeExpr      // Inferred TypeExpr for every AST expression
 	ResolvedCalls   map[*CallExpr]string   // Resolved C target identifier for each call
-	TestFuncs       []string               // Ordered list of compiled __bitc_test_* names
+	TestFuncs       []*FnNode              // Ordered list of compiled __bitc_test_* nodes
 }
 
 // LoadProgramWithImports parses the root BIT-C source file and recursively merges
@@ -35,15 +34,27 @@ type SemaContext struct {
 func LoadProgramWithImports(entryPath string) (*ProgramNode, error) {
 	visited := make(map[string]bool)
 	master := &ProgramNode{}
-	if err := loadFileRecursive(entryPath, visited, master); err != nil {
+	if err := loadFileRecursive(entryPath, visited, master, true); err != nil {
 		return nil, err
 	}
 	return master, nil
 }
 
+// parseProgramSafe parses source text and converts parser panics into structured errors.
+func parseProgramSafe(filePath, src string) (prog *ProgramNode, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%s: %v", filePath, r)
+		}
+	}()
+	prog = NewParser(NewLexer(src)).ParseProgram()
+	return prog, nil
+}
+
 // loadFileRecursive reads a single .bc module, prevents cyclic imports via visited,
-// and appends its structs and functions to master.
-func loadFileRecursive(filePath string, visited map[string]bool, master *ProgramNode) error {
+// and appends its structs and functions to master. Unit tests are only collected from
+// the root entry file so imported library self-tests never collide or duplicate.
+func loadFileRecursive(filePath string, visited map[string]bool, master *ProgramNode, isRoot bool) error {
 	absPath, err := filepath.Abs(filePath)
 	if err != nil {
 		return err
@@ -58,18 +69,26 @@ func loadFileRecursive(filePath string, visited map[string]bool, master *Program
 		return fmt.Errorf("failed to import '%s': %w", filePath, err)
 	}
 
-	prog := NewParser(NewLexer(string(data))).ParseProgram()
+	prog, err := parseProgramSafe(filePath, string(data))
+	if err != nil {
+		return err
+	}
 	baseDir := filepath.Dir(absPath)
 
 	for _, imp := range prog.Imports {
 		impPath := filepath.Join(baseDir, imp)
-		if err := loadFileRecursive(impPath, visited, master); err != nil {
+		if err := loadFileRecursive(impPath, visited, master, false); err != nil {
 			return err
 		}
 	}
 
 	master.Structs = append(master.Structs, prog.Structs...)
-	master.Funcs = append(master.Funcs, prog.Funcs...)
+	for _, fn := range prog.Funcs {
+		if fn.IsTest && !isRoot {
+			continue
+		}
+		master.Funcs = append(master.Funcs, fn)
+	}
 	return nil
 }
 
@@ -95,19 +114,17 @@ func AnalyzeProgram(prog *ProgramNode, isTestMode bool) (*SemaContext, error) {
 	}
 
 	if isTestMode {
-		// Instantiate every registered unit test block in deterministic order.
-		var testKeys []string
-		for k := range ctx.FuncTemplates {
-			if strings.HasPrefix(k, "__bitc_test_") {
-				testKeys = append(testKeys, k)
+		// Instantiate every registered unit test block in source declaration order.
+		for _, fn := range prog.Funcs {
+			if fn.IsTest {
+				monoFn, err := ctx.instantiateFunc(fn, nil)
+				if err != nil {
+					return nil, err
+				}
+				monoFn.TestDesc = fn.TestDesc
+				monoFn.IsTest = true
+				ctx.TestFuncs = append(ctx.TestFuncs, monoFn)
 			}
-		}
-		sort.Strings(testKeys)
-		for _, tk := range testKeys {
-			if _, err := ctx.instantiateFunc(ctx.FuncTemplates[tk], nil); err != nil {
-				return nil, err
-			}
-			ctx.TestFuncs = append(ctx.TestFuncs, tk)
 		}
 		return ctx, nil
 	}
@@ -145,7 +162,17 @@ func (ctx *SemaContext) instantiateStruct(t TypeExpr) (TypeExpr, error) {
 	typeParams := t.TypeParams
 	if len(typeParams) == 0 {
 		if tmpl, ok := ctx.StructTemplates[baseName]; ok {
-			ctx.MonoStructs[baseName] = tmpl
+			monoStruct := &StructNode{Line: tmpl.Line, Name: baseName}
+			ctx.MonoStructs[baseName] = monoStruct
+			for _, f := range tmpl.Fields {
+				instFieldType, err := ctx.instantiateStruct(f.Type)
+				if err != nil {
+					return t, err
+				}
+				monoStruct.Fields = append(monoStruct.Fields, Field{
+					Line: f.Line, Name: f.Name, Type: instFieldType,
+				})
+			}
 			ctx.MonoStructOrder = append(ctx.MonoStructOrder, baseName)
 		}
 		return t, nil
@@ -231,7 +258,7 @@ func (ctx *SemaContext) instantiateFunc(tmpl *FnNode, parentSubst map[string]str
 	} else if len(tmpl.TypeParams) > 0 {
 		var resolved []string
 		for _, tp := range tmpl.TypeParams {
-			resolved = append(resolved, subst[tp])
+			resolved = append(resolved, sanitizeMonoPart(subst[tp]))
 		}
 		monoName = tmpl.Name + "_" + strings.Join(resolved, "_")
 	}
@@ -390,6 +417,15 @@ func substituteExpr(e Expr, subst map[string]string) Expr {
 
 // MARK: - Statement Type Checking, Expression Inference, and Call Resolution
 
+// cloneScope returns a shallow copy of a block's variable symbol table.
+func cloneScope(scope map[string]TypeExpr) map[string]TypeExpr {
+	cp := make(map[string]TypeExpr, len(scope))
+	for k, v := range scope {
+		cp[k] = v
+	}
+	return cp
+}
+
 // checkStmts validates types across a block of statements in the given variable scope.
 func (ctx *SemaContext) checkStmts(stmts []Stmt, scope map[string]TypeExpr, expectedRet TypeExpr) error {
 	for _, s := range stmts {
@@ -421,10 +457,10 @@ func (ctx *SemaContext) checkStmts(stmts []Stmt, scope map[string]TypeExpr, expe
 			if _, err := ctx.inferExpr(st.Cond, scope); err != nil {
 				return err
 			}
-			if err := ctx.checkStmts(st.ThenBody, scope, expectedRet); err != nil {
+			if err := ctx.checkStmts(st.ThenBody, cloneScope(scope), expectedRet); err != nil {
 				return err
 			}
-			if err := ctx.checkStmts(st.ElseBody, scope, expectedRet); err != nil {
+			if err := ctx.checkStmts(st.ElseBody, cloneScope(scope), expectedRet); err != nil {
 				return err
 			}
 		case *ForStmt:
@@ -439,8 +475,9 @@ func (ctx *SemaContext) checkStmts(stmts []Stmt, scope map[string]TypeExpr, expe
 					return err
 				}
 			}
-			scope[st.Iterator] = TypeExpr{Line: st.Line, Name: "int"}
-			if err := ctx.checkStmts(st.Body, scope, expectedRet); err != nil {
+			loopScope := cloneScope(scope)
+			loopScope[st.Iterator] = TypeExpr{Line: st.Line, Name: "int"}
+			if err := ctx.checkStmts(st.Body, loopScope, expectedRet); err != nil {
 				return err
 			}
 		case *ReturnStmt:
@@ -483,6 +520,7 @@ func (ctx *SemaContext) inferExpr(e Expr, scope map[string]TypeExpr) (TypeExpr, 
 			rt.IsPointer = false
 		case "&":
 			rt.IsPointer = true
+			rt.ArraySize = ""
 		}
 		res = rt
 	case *BinaryExpr:
@@ -514,6 +552,8 @@ func (ctx *SemaContext) inferExpr(e Expr, scope map[string]TypeExpr) (TypeExpr, 
 			res = ot
 		} else if ot.Name == "bvec" {
 			res = TypeExpr{Line: ex.Line, Name: "bit"}
+		} else {
+			return res, fmt.Errorf("[Line %d] type '%s' cannot be indexed", ex.Line, ot.Name)
 		}
 	case *FieldExpr:
 		ot, err := ctx.inferExpr(ex.Obj, scope)
@@ -524,11 +564,16 @@ func (ctx *SemaContext) inferExpr(e Expr, scope map[string]TypeExpr) (TypeExpr, 
 		if !ok {
 			return res, fmt.Errorf("[Line %d] type '%s' has no fields", ex.Line, ot.Name)
 		}
+		found := false
 		for _, f := range st.Fields {
 			if f.Name == ex.Field {
 				res = f.Type
+				found = true
 				break
 			}
+		}
+		if !found {
+			return res, fmt.Errorf("[Line %d] struct '%s' has no field '%s'", ex.Line, ot.Name, ex.Field)
 		}
 	case *CallExpr:
 		t, err := ctx.resolveCall(ex, scope)
@@ -556,7 +601,7 @@ func (ctx *SemaContext) resolveCall(call *CallExpr, scope map[string]TypeExpr) (
 			if err != nil {
 				return TypeExpr{}, err
 			}
-			if t1.Name != "bvec" || t2.Name != "bvec" || t1.TypeParams[0] != t2.TypeParams[0] {
+			if t1.Name != "bvec" || t2.Name != "bvec" || t1.IsPointer || t2.IsPointer || t1.ArraySize != "" || t2.ArraySize != "" || len(t1.TypeParams) == 0 || len(t2.TypeParams) == 0 || t1.TypeParams[0] != t2.TypeParams[0] {
 				return TypeExpr{}, fmt.Errorf("[Line %d] match() requires two bvec<N> of equal width", call.Line)
 			}
 			ctx.ResolvedCalls[call] = "match"
@@ -570,7 +615,7 @@ func (ctx *SemaContext) resolveCall(call *CallExpr, scope map[string]TypeExpr) (
 			if err != nil {
 				return TypeExpr{}, err
 			}
-			if t1.Name != "bvec" {
+			if t1.Name != "bvec" || t1.IsPointer || t1.ArraySize != "" {
 				return TypeExpr{}, fmt.Errorf("[Line %d] count() requires a bvec<N> argument", call.Line)
 			}
 			ctx.ResolvedCalls[call] = "count"
@@ -587,11 +632,17 @@ func (ctx *SemaContext) resolveCall(call *CallExpr, scope map[string]TypeExpr) (
 		if !ok {
 			return TypeExpr{}, fmt.Errorf("[Line %d] undefined function '%s'", call.Line, ident.Name)
 		}
+		if len(call.TypeArgs) != len(tmpl.TypeParams) {
+			return TypeExpr{}, fmt.Errorf("[Line %d] function '%s' expects %d type arg(s), got %d",
+				call.Line, ident.Name, len(tmpl.TypeParams), len(call.TypeArgs))
+		}
+		if len(call.Args) != len(tmpl.Params) {
+			return TypeExpr{}, fmt.Errorf("[Line %d] function '%s' expects %d arg(s), got %d",
+				call.Line, ident.Name, len(tmpl.Params), len(call.Args))
+		}
 		subst := make(map[string]string)
 		for i, tp := range tmpl.TypeParams {
-			if i < len(call.TypeArgs) {
-				subst[tp] = call.TypeArgs[i]
-			}
+			subst[tp] = call.TypeArgs[i]
 		}
 		monoFn, err := ctx.instantiateFunc(tmpl, subst)
 		if err != nil {
@@ -637,6 +688,10 @@ func (ctx *SemaContext) resolveCall(call *CallExpr, scope map[string]TypeExpr) (
 		}
 		if !ok {
 			return TypeExpr{}, fmt.Errorf("[Line %d] type '%s' has no method '%s'", call.Line, objType.Name, fieldEx.Field)
+		}
+		if len(call.Args) != len(monoFn.Params) {
+			return TypeExpr{}, fmt.Errorf("[Line %d] method '%s.%s' expects %d arg(s), got %d",
+				call.Line, objType.Name, fieldEx.Field, len(monoFn.Params), len(call.Args))
 		}
 		ctx.ResolvedCalls[call] = monoFn.Name
 		return monoFn.ReturnType, nil

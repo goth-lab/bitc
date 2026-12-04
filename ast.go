@@ -77,6 +77,8 @@ type FnNode struct {
 	ReturnType TypeExpr // Return type ("void" when omitted)
 	Body       []Stmt   // Executable body statements (empty when IsExtern is true)
 	IsExtern   bool     // True for external C runtime functions (extern fn)
+	IsTest     bool     // True for built-in test "..." blocks
+	TestDesc   string   // Human-readable test description for test runner output
 }
 
 // PosLine returns the source line number of the FnNode.
@@ -159,11 +161,12 @@ func (s *PrintStmt) stmtNode()    {}
 
 // MARK: - Expressions
 
-// NumberExpr represents a decimal or hexadecimal integer literal (e.g., 42, 0xFF).
+// NumberExpr represents a decimal, hexadecimal, or binary integer literal (e.g., 42, 0xFF, 0b1010).
 type NumberExpr struct {
 	Line  int    // Source line number
 	Value string // Raw literal text
 	IsHex bool   // True if literal starts with "0x"
+	IsBin bool   // True if literal starts with "0b"
 }
 
 func (e *NumberExpr) PosLine() int { return e.Line }

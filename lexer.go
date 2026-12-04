@@ -22,6 +22,7 @@ const (
 	TOK_IDENT   TokenType = "IDENT"   // Identifier (variable, type, or function name)
 	TOK_NUMBER  TokenType = "NUMBER"  // Decimal integer literal
 	TOK_HEX     TokenType = "HEX"     // Hexadecimal bitmask literal (0x...)
+	TOK_BIN     TokenType = "BIN"     // Binary bitmask literal (0b...)
 	TOK_STRING  TokenType = "STRING"  // Double-quoted string literal
 
 	// Core language keywords
@@ -100,6 +101,24 @@ var keywords = map[string]TokenType{
 	"extern":   TOK_EXTERN,
 }
 
+var twoCharTokens = map[string]TokenType{
+	"->": TOK_ARROW, "..": TOK_RANGE,
+	"==": TOK_EQ, "!=": TOK_NEQ,
+	"<=": TOK_LE, ">=": TOK_GE,
+	"<<": TOK_SHL, ">>": TOK_SHR,
+}
+
+var oneCharTokens = map[byte]TokenType{
+	'=': TOK_ASSIGN, '+': TOK_PLUS, '-': TOK_MINUS,
+	'*': TOK_STAR, '/': TOK_SLASH, '%': TOK_PERCENT,
+	'&': TOK_AMP, '|': TOK_PIPE, '^': TOK_CARET, '~': TOK_TILDE,
+	'<': TOK_LT, '>': TOK_GT,
+	':': TOK_COLON, ';': TOK_SEMI, ',': TOK_COMMA, '.': TOK_DOT,
+	'(': TOK_LPAREN, ')': TOK_RPAREN,
+	'{': TOK_LBRACE, '}': TOK_RBRACE,
+	'[': TOK_LBRACKET, ']': TOK_RBRACKET,
+}
+
 // MARK: - Lexer State and Main Tokenizer Loop
 
 // Lexer holds the scanning state for a BIT-C source buffer.
@@ -127,29 +146,13 @@ func (l *Lexer) NextToken() Token {
 
 	// Match two-character operators first.
 	twoChar := string([]byte{ch, nextCh})
-	twoCharMap := map[string]TokenType{
-		"->": TOK_ARROW, "..": TOK_RANGE,
-		"==": TOK_EQ, "!=": TOK_NEQ,
-		"<=": TOK_LE, ">=": TOK_GE,
-		"<<": TOK_SHL, ">>": TOK_SHR,
-	}
-	if tokType, ok := twoCharMap[twoChar]; ok {
+	if tokType, ok := twoCharTokens[twoChar]; ok {
 		l.pos += 2
 		return Token{Type: tokType, Literal: twoChar, Line: l.line}
 	}
 
 	// Match single-character operators and delimiters.
-	oneCharMap := map[byte]TokenType{
-		'=': TOK_ASSIGN, '+': TOK_PLUS, '-': TOK_MINUS,
-		'*': TOK_STAR, '/': TOK_SLASH, '%': TOK_PERCENT,
-		'&': TOK_AMP, '|': TOK_PIPE, '^': TOK_CARET, '~': TOK_TILDE,
-		'<': TOK_LT, '>': TOK_GT,
-		':': TOK_COLON, ';': TOK_SEMI, ',': TOK_COMMA, '.': TOK_DOT,
-		'(': TOK_LPAREN, ')': TOK_RPAREN,
-		'{': TOK_LBRACE, '}': TOK_RBRACE,
-		'[': TOK_LBRACKET, ']': TOK_RBRACKET,
-	}
-	if tokType, ok := oneCharMap[ch]; ok {
+	if tokType, ok := oneCharTokens[ch]; ok {
 		l.pos++
 		return Token{Type: tokType, Literal: string(ch), Line: l.line}
 	}
@@ -202,7 +205,7 @@ func (l *Lexer) readIdentifier() Token {
 	return Token{Type: TOK_IDENT, Literal: word, Line: l.line}
 }
 
-// readNumber scans a decimal integer or a 0x-prefixed hexadecimal literal.
+// readNumber scans a decimal integer, 0x-prefixed hexadecimal, or 0b-prefixed binary literal.
 func (l *Lexer) readNumber() Token {
 	start := l.pos
 	if l.input[l.pos] == '0' && (l.peek() == 'x' || l.peek() == 'X') {
@@ -211,6 +214,13 @@ func (l *Lexer) readNumber() Token {
 			l.pos++
 		}
 		return Token{Type: TOK_HEX, Literal: l.input[start:l.pos], Line: l.line}
+	}
+	if l.input[l.pos] == '0' && (l.peek() == 'b' || l.peek() == 'B') {
+		l.pos += 2
+		for l.pos < len(l.input) && (l.input[l.pos] == '0' || l.input[l.pos] == '1') {
+			l.pos++
+		}
+		return Token{Type: TOK_BIN, Literal: l.input[start:l.pos], Line: l.line}
 	}
 	for l.pos < len(l.input) && unicode.IsDigit(rune(l.input[l.pos])) {
 		l.pos++

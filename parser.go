@@ -116,7 +116,7 @@ func (p *Parser) ParseProgram() *ProgramNode {
 // and lowers it into an internal zero-argument FnNode named __bitc_test_<idx>.
 func (p *Parser) parseTest(idx int) *FnNode {
 	line := p.expect(TOK_TEST).Line
-	_ = p.expect(TOK_STRING).Literal // Test description stored for runner integration
+	desc := p.expect(TOK_STRING).Literal
 	p.expect(TOK_LBRACE)
 	body := p.parseBlock()
 	return &FnNode{
@@ -124,18 +124,20 @@ func (p *Parser) parseTest(idx int) *FnNode {
 		Name:       fmt.Sprintf("__bitc_test_%d", idx),
 		ReturnType: TypeExpr{Line: line, Name: "void"},
 		Body:       body,
+		IsTest:     true,
+		TestDesc:   desc,
 	}
 }
 
 // parseTypeParams parses generic arguments enclosed in angle brackets <T1, T2>,
-// supporting nested generic types such as Channel<bvec<64>, 2>.
+// supporting nested generic types such as Channel<bvec<64>, 2> and Wrapper<bvec<64>>.
 func (p *Parser) parseTypeParams() []string {
 	var params []string
 	if p.curTok.Type != TOK_LT {
 		return params
 	}
 	p.nextToken() // Skip opening '<'
-	for p.curTok.Type != TOK_GT && p.curTok.Type != TOK_EOF {
+	for p.curTok.Type != TOK_GT && p.curTok.Type != TOK_SHR && p.curTok.Type != TOK_EOF {
 		if p.curTok.Type == TOK_IDENT || p.curTok.Type == TOK_NUMBER {
 			arg := p.curTok.Literal
 			p.nextToken()
@@ -151,6 +153,11 @@ func (p *Parser) parseTypeParams() []string {
 		if p.curTok.Type == TOK_COMMA {
 			p.nextToken()
 		}
+	}
+	if p.curTok.Type == TOK_SHR {
+		// Split '>>' into one consumed '>' and leave a remaining '>' for the outer generic.
+		p.curTok = Token{Type: TOK_GT, Literal: ">", Line: p.curTok.Line}
+		return params
 	}
 	p.expect(TOK_GT)
 	return params
@@ -299,7 +306,7 @@ func (p *Parser) parseStatement() Stmt {
 	}
 
 	// Variable declaration: name: Type = init;
-	if (p.curTok.Type == TOK_IDENT || p.curTok.Type == TOK_IN) && p.peekTok.Type == TOK_COLON {
+	if (p.curTok.Type == TOK_IDENT || p.curTok.Type == TOK_IN || p.curTok.Type == TOK_STEP) && p.peekTok.Type == TOK_COLON {
 		name := p.expectIdent().Literal
 		p.expect(TOK_COLON)
 		vType := p.parseType()
@@ -324,7 +331,7 @@ func (p *Parser) parseStatement() Stmt {
 	return &ExprStmt{Line: line, Expr: left}
 }
 
-// parseIfStmt parses an if-else conditional statement.
+// parseIfStmt parses an if-else / else-if conditional statement.
 func (p *Parser) parseIfStmt() *IfStmt {
 	line := p.expect(TOK_IF).Line
 	cond := p.parseExpr(PREC_LOWEST)
@@ -333,8 +340,12 @@ func (p *Parser) parseIfStmt() *IfStmt {
 	var elseBody []Stmt
 	if p.curTok.Type == TOK_ELSE {
 		p.nextToken()
-		p.expect(TOK_LBRACE)
-		elseBody = p.parseBlock()
+		if p.curTok.Type == TOK_IF {
+			elseBody = []Stmt{p.parseIfStmt()}
+		} else {
+			p.expect(TOK_LBRACE)
+			elseBody = p.parseBlock()
+		}
 	}
 	return &IfStmt{Line: line, Cond: cond, ThenBody: thenBody, ElseBody: elseBody}
 }
@@ -414,11 +425,12 @@ func (p *Parser) parseExpr(precedence int) Expr {
 func (p *Parser) parsePrefix() Expr {
 	line := p.curTok.Line
 	switch p.curTok.Type {
-	case TOK_NUMBER, TOK_HEX:
+	case TOK_NUMBER, TOK_HEX, TOK_BIN:
 		isHex := p.curTok.Type == TOK_HEX
+		isBin := p.curTok.Type == TOK_BIN
 		val := p.curTok.Literal
 		p.nextToken()
-		return &NumberExpr{Line: line, Value: val, IsHex: isHex}
+		return &NumberExpr{Line: line, Value: val, IsHex: isHex, IsBin: isBin}
 	case TOK_IDENT, TOK_IN, TOK_STEP:
 		name := p.curTok.Literal
 		p.nextToken()
@@ -468,13 +480,27 @@ func (p *Parser) isGenericCallAhead() bool {
 	}()
 
 	// p.peekTok is already the first token after '<'; scan until matching '>' or stop.
+	depth := 1
 	tok := p.lexer.NextToken()
 	for tok.Type != TOK_EOF {
-		if tok.Type == TOK_GT {
-			afterGt := p.lexer.NextToken()
-			return afterGt.Type == TOK_LPAREN
-		}
-		if tok.Type != TOK_COMMA && tok.Type != TOK_NUMBER && tok.Type != TOK_IDENT {
+		if tok.Type == TOK_LT {
+			depth++
+		} else if tok.Type == TOK_GT {
+			depth--
+			if depth == 0 {
+				afterGt := p.lexer.NextToken()
+				return afterGt.Type == TOK_LPAREN
+			}
+		} else if tok.Type == TOK_SHR {
+			depth -= 2
+			if depth < 0 {
+				return false
+			}
+			if depth == 0 {
+				afterGt := p.lexer.NextToken()
+				return afterGt.Type == TOK_LPAREN
+			}
+		} else if tok.Type != TOK_COMMA && tok.Type != TOK_NUMBER && tok.Type != TOK_IDENT {
 			return false
 		}
 		tok = p.lexer.NextToken()
