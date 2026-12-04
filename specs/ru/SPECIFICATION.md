@@ -1,4 +1,4 @@
-# Спецификация стандартной библиотеки BIT-C (`SPECIFICATION.md` — v0.1.0-alpha)
+# Спецификация стандартной библиотеки BIT-C (`SPECIFICATION.md` — v1.1)
 
 > [Read in English](../SPECIFICATION.md)
 
@@ -21,6 +21,23 @@
 
 ---
 
-## 3. Матрица готовности (`v0.1.0-alpha`)
+## 3. Матрица готовности (`v1.1`)
 
-Все 16 модулей стандартной библиотеки имеют статус **`[Done]`** и проходят проверку через `./bitc test tests/`.
+| Модуль | Уровень | Приоритет | Статус | Юнит-тесты |
+| :--- | :--- | :--- | :---: | :--- |
+| `std/test.bc` | 0. Качество | P0 | `[Done]` | `std/test.bc`, `tests/*_test.bc` |
+| `std/sys.bc` | 1. Ядро | P0 | `[Done]` | `tests/sys_test.bc` |
+| `std/mem.bc` | 1. Ядро | P0 | `[Done]` | `tests/mem_test.bc` |
+| `std/tensor.bc` | 1. Ядро | P0 | `[Done]` | `tests/tensor_test.bc` |
+| `std/stream.bc` | 1. Ядро | P1 | `[Done]` | `tests/stream_test.bc` |
+| `std/io.bc` | 1. Ядро | P1 | `[Done]` | `tests/io_test.bc` |
+| `std/encode.bc` | 2. Сенсоры | P0 | `[Done]` | `tests/encode_test.bc` |
+| `std/vision.bc` | 2. Сенсоры | P2 | `[Done]` | `tests/edge_sensors_test.bc` |
+| `std/audio.bc` | 2. Сенсоры | P2 | `[Done]` | `tests/edge_sensors_test.bc` |
+| `std/learn.bc` | 3. Инференс | P0 | `[Done]` | `tests/learn_test.bc` |
+| `std/post.bc` | 3. Инференс | P2 | `[Done]` | `tests/edge_sensors_test.bc` |
+| `std/flow.bc` | 4. Когнитивный | P1 | `[Done]` | `tests/flow_test.bc` |
+| `std/schema.bc` | 4. Когнитивный | P1 | `[Done]` | `tests/schema_test.bc` |
+| `std/context.bc` | 4. Когнитивный | P2 | `[Done]` | `tests/context_test.bc` |
+| `std/tools.bc` | 4. Когнитивный | P2 | `[Done]` | `tests/agent_primitives_test.bc` |
+| `std/reasoning.bc` | 4. Когнитивный | P3 | `[Done]` | `tests/agent_primitives_test.bc` |

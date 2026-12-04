@@ -30,10 +30,14 @@ Measured on a single Apple Silicon M1 CPU core (`clang -O3 -mcpu=native`, zero f
 # 1. Build the BIT-C compiler (requires Go and Clang)
 go build -o bitc .
 
-# 2. Run all 12 standard library unit test suites
+# 2. Run Go compiler tests and all 12 standard library unit test suites
+go test ./...
 ./bitc test tests/
 
-# 3. Run Edge AI, Audio, Agent, and Benchmark examples
+# 3. Check a single file without compiling (for editor / CI diagnostics)
+./bitc check examples/04_edge_vision_guard.bc
+
+# 4. Run Edge AI, Audio, Agent, and Benchmark examples
 ./bitc examples/04_edge_vision_guard.bc
 ./bitc examples/05_edge_audio_wakeword.bc
 ./bitc examples/06_hybrid_robot_agent.bc
@@ -42,7 +46,7 @@ go build -o bitc .
 
 ## Repository Map
 
-* `main.go`, `lexer.go`, `ast.go`, `parser.go`, `sema.go`, `codegen.go` — BIT-C compiler written in pure Go.
+* `main.go`, `lexer.go`, `ast.go`, `parser.go`, `sema.go`, `codegen.go` — BIT-C compiler written in pure Go (`compiler_test.go` holds compiler tests).
 * `std/` — Standard library (16 integer-only, zero-allocation modules):
   * *Core:* `test.bc`, `sys.bc`, `mem.bc`, `tensor.bc`, `stream.bc`, `io.bc`
   * *Sensors & Inference:* `encode.bc`, `vision.bc`, `audio.bc`, `learn.bc`, `post.bc`
@@ -51,9 +55,11 @@ go build -o bitc .
 * `examples/` — 7 runnable showcases from dense memory to smart cameras, wake-word audio, autonomous robot agents, and benchmarks.
 * `docs/` — Language guide & stdlib reference (English in `docs/`, Russian in `docs/ru/`).
 * `specs/` — Architecture specifications (English in `specs/`, Russian in `specs/ru/`).
+* `extra/vscode/` — VS Code syntax highlighting and snippets extension (`bitc-lang-1.0.0`).
 
-## Additions to the language
-[Snippets, semantic analyzer, and language highlighting](extra/vscode/) for Visual Studio Code. Simply copy the "bitc-lang-1.0.0" folder into the VS Code "extensions" directory. In the project root, create or extend the `.vscode/tasks.json` file to integrate a semantic analyzer. For example:
+## Editor Integration (VS Code)
+
+Syntax highlighting, snippets, and semantic diagnostics are provided in [`extra/vscode/`](extra/vscode/). Copy the `bitc-lang-1.0.0` folder into your VS Code extensions directory (e.g., `~/.vscode/extensions/`). In your project root, create or extend `.vscode/tasks.json` to run `./bitc check` on the active file:
 ```json
 {
   "version": "2.0.0",
@@ -84,3 +90,5 @@ go build -o bitc .
 ## License & Authors
 
 Copyright (c) 2026 Vladimir Borisenko (Goth) & AI Gemini. Released under the **MIT License** (see `LICENSE`).
+
+Compiler audit, specification alignment, and full test suite verification performed with AI assistance.

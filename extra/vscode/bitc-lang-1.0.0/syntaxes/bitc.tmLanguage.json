@@ -17,11 +17,12 @@
     { "name": "string.quoted.double.bitc", "match": "\".*?\"" },
     { "name": "keyword.control.bitc", "match": "\\b(fn|struct|import|extern|test|for|parallel|in|step|if|else|return)\\b" },
     { "name": "support.function.builtin.bitc", "match": "\\b(match|count|print|assert_true|assert_eq|assert_neq|assert_popcount)\\b" },
-    { "name": "storage.type.primitive.bitc", "match": "\\b(bvec|int|i32|i16|i8|u8|bit|slice|void)\\b" },
+    { "name": "storage.type.primitive.bitc", "match": "\\b(bvec|int|i32|i16|i8|u8|bit|void)\\b" },
     { "name": "entity.name.type.struct.bitc", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
     { "name": "entity.name.function.call.bitc", "match": "\\b([a-z_][A-Za-z0-9_]*)\\s*(?=<|\\()" },
     { "name": "keyword.operator.bitc", "match": "(->|\\.\\.|==|!=|<=|>=|<<|>>|[+\\-*/%&|^~<>!=])" },
     { "name": "constant.numeric.hex.bitc", "match": "\\b0[xX][0-9a-fA-F]+\\b" },
+    { "name": "constant.numeric.binary.bitc", "match": "\\b0[bB][01]+\\b" },
     { "name": "constant.numeric.decimal.bitc", "match": "\\b[0-9]+\\b" }
   ]
 }

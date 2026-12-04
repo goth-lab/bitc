@@ -94,7 +94,8 @@ test "bitwise similarity sanity check" {
 }
 ```
 
-Run a single test file or an entire test directory:
+Run a single test file, an entire test directory, or fast semantic diagnostics:
 ```bash
 ./bitc test tests/
+./bitc check examples/04_edge_vision_guard.bc
 ```

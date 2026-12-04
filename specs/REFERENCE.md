@@ -13,9 +13,10 @@ If you have written **Go**, **C**, or **TypeScript**, **BIT-C** will feel immedi
   * `i32`, `i16`, `i8`, `u8` — compact signed/unsigned integers (32, 16, and 8 bits) for PCM audio, pixels, and quantized tensors.
   * `bit` — single bit (`0` or `1`), returned by comparison operators (`>`, `==`).
 * **Bit-Vector Registers (`bvec<N>`):**
-  * Core language primitive of arbitrary width (`bvec<4>`, `bvec<64>`, `bvec<256>`, `bvec<1024>+`), 32-byte SIMD-aligned in C.
+  * Core language primitive of arbitrary width (`bvec<4>`, `bvec<64>`, `bvec<256>`, `bvec<1024>+`), 32-byte SIMD-aligned in C. Supports decimal, hex (`0x...`), and binary (`0b...`) integer literals.
   ```bitc
   mask: bvec<64> = 0xFF00FF00AA55AA55;
+  bits: bvec<8>  = 0b10110010;
   flag: bit = mask[0]; // Read bit 0
   mask[3] = 1;         // Write 1 to bit 3 (works for any width N)
   ```
@@ -49,7 +50,7 @@ fn (l: *Layer<InBits, OutBits>) predict(input: bvec<InBits>) -> bvec<OutBits> {
 ## 3. Atomic Operations, Control Flow, and Built-In Tests
 
 * **AI Intrinsics:** `match(a, b)` (bitwise XNOR) and `count(v)` (hardware POPCNT).
-* **Bitwise Operators:** `&`, `|`, `^`, `~`, `<<`, `>>` across any width `N`.
+* **Bitwise & Comparison Operators:** `&`, `|`, `^`, `~`, `<<`, `>>`, `==`, `!=` across any width `N`.
 * **Modules & FFI:** `import "../std/learn.bc";` and `extern fn now_ns() -> int;`.
-* **Loops & OpenMP:** `for i in 0..100 { ... }`, `for x in 0..640 step 4 { ... }`, `parallel for n in 0..1024 { ... }`.
-* **Built-In Unit Tests:** `test "description" { ... }` (compiled only via `./bitc test`, zero overhead in production builds).
+* **Branching & Loops (OpenMP):** `if ... else if ... else`, `for i in 0..100 { ... }`, `for x in 0..640 step 4 { ... }`, `parallel for n in 0..1024 { ... }`.
+* **Built-In Unit Tests & Diagnostics:** `test "description" { ... }` (compiled only via `./bitc test`, zero overhead in production builds) and fast semantic checks via `./bitc check <file.bc>`.

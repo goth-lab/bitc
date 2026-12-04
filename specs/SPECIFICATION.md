@@ -1,4 +1,4 @@
-# BIT-C Standard Library Specification (`SPECIFICATION.md` — v0.1.0-alpha)
+# BIT-C Standard Library Specification (`SPECIFICATION.md` — v1.1)
 
 > [Читать на русском](ru/SPECIFICATION.md)
 
@@ -37,7 +37,7 @@
 
 ---
 
-## 3. Implementation Status Matrix (`v0.1.0-alpha`)
+## 3. Implementation Status Matrix (`v1.1`)
 
 | Module | Tier | Priority | Status | Unit Test Suite |
 | :--- | :--- | :--- | :---: | :--- |
